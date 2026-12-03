@@ -1,0 +1,21 @@
+# Configuración local con credenciales de tu proyecto Supabase
+config.js
+
+# Variables de entorno locales (si usás herramientas externas)
+.env
+.env.local
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Dependencias y logs (en caso de usar herramientas locales de servidor)
+node_modules/
+*.log

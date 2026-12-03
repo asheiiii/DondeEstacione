@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#2563EB" />
+  <meta name="description" content="Guardá y compartí la ubicación de tus vehículos con tu burbuja familiar o de amigos, con caché offline e instalable como PWA." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>¿Dónde estacioné?</title>
+
+  <!-- PWA Manifest e íconos -->
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+
+  <!-- Fuente moderna (fallback automático a system-ui sin conexión) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet CSS -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+
+  <!-- MapLibre GL CSS (mapa vectorial Positron) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    crossorigin=""
+  />
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app-shell">
+    <!-- Mapa a pantalla completa -->
+    <div id="map" aria-label="Mapa interactivo de ubicación de vehículos"></div>
+
+    <!-- Barra superior flotante: Menú 3 puntitos | Nombre de Burbuja (miembros) | Ícono de Perfil -->
+    <header id="top-bar" class="top-bar hidden" role="banner">
+      <!-- Izquierda: Botón de tres puntitos (abre menú centrado de burbujas) -->
+      <div class="top-bar-left">
+        <button
+          id="btn-bubble-menu"
+          type="button"
+          class="icon-btn top-dots-btn"
+          title="Opciones de burbujas"
+          aria-label="Opciones de burbujas"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="bubble-menu-backdrop"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="12" cy="19" r="1.8" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Centro: Nombre de la burbuja sin íconos (despliega únicamente los miembros) -->
+      <div class="dropdown-anchor center-bubble-anchor">
+        <button
+          id="btn-members-menu"
+          type="button"
+          class="center-bubble-btn"
+          aria-haspopup="true"
+          aria-expanded="false"
+          aria-controls="members-dropdown"
+        >
+          <span id="active-bubble-name" class="center-bubble-name">Familia</span>
+        </button>
+
+        <div id="members-dropdown" class="dropdown-menu dropdown-center hidden" role="menu" aria-label="Miembros de la burbuja">
+          <div id="bubble-members-list" class="dropdown-list"></div>
+        </div>
+      </div>
+
+      <!-- Derecha: Ícono de Perfil (sin nombre visible, abre menú de gestión) -->
+      <div class="top-bar-right">
+        <button
+          id="btn-profile-menu"
+          type="button"
+          class="profile-avatar-btn"
+          title="Perfil y gestión"
+          aria-label="Abrir perfil y gestión"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="profile-modal-backdrop"
+        >
+          <span id="profile-avatar" class="member-avatar member-avatar-lg" aria-hidden="true">US</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Selector rápido de vehículos (oculto si la burbuja tiene solo 1 auto) -->
+    <nav id="vehicle-bar" class="vehicle-bar hidden" aria-label="Vehículos de la burbuja">
+      <div id="vehicle-chips" class="vehicle-chips" role="tablist"></div>
+      <button
+        id="btn-quick-add-vehicle"
+        type="button"
+        class="vehicle-chip vehicle-chip-add"
+        title="Agregar otro vehículo"
+        aria-label="Agregar otro vehículo"
+      >
+        + Auto
+      </button>
+    </nav>
+
+    <!-- Banner de modo selección manual en el mapa -->
+    <div id="pick-banner" class="pick-banner hidden" role="status" aria-live="polite">
+      <div class="pick-banner-text">
+        <span class="pick-dot" aria-hidden="true"></span>
+        <span id="pick-banner-label">Tocá cualquier punto del mapa para ubicar el vehículo</span>
+      </div>
+      <button id="btn-cancel-pick" type="button" class="btn-cancel-pick">Cancelar</button>
+    </div>
+
+    <!-- Botones flotantes del mapa -->
+    <div id="map-controls" class="map-controls hidden">
+      <button
+        id="btn-center-car"
+        type="button"
+        class="fab-btn fab-car hidden"
+        title="Centrar en el vehículo"
+        aria-label="Centrar el mapa en el vehículo seleccionado"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 17H3a1 1 0 0 1-1-1v-4l2.4-5.2A2 2 0 0 1 6.2 5.5h11.6a2 2 0 0 1 1.8 1.3L22 12v4a1 1 0 0 1-1 1h-2" />
+          <circle cx="7" cy="17" r="2" />
+          <circle cx="17" cy="17" r="2" />
+          <path d="M9 17h6" />
+        </svg>
+      </button>
+
+      <button
+        id="btn-locate"
+        type="button"
+        class="fab-btn"
+        title="Centrar en mi ubicación actual (GPS)"
+        aria-label="Centrar el mapa en mi ubicación actual"
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v3" />
+          <path d="M12 19v3" />
+          <path d="M2 12h3" />
+          <path d="M19 12h3" />
+          <circle cx="12" cy="12" r="7" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Panel inferior (Bottom Sheet) -->
+    <section id="bottom-sheet" class="bottom-sheet hidden" aria-label="Controles de estacionamiento">
+      <!-- Estado A: Sin vehículo estacionado -->
+      <div id="view-empty" class="sheet-view">
+        <div class="empty-context">
+          <span id="empty-context-text">Sin ubicación guardada en <strong>Familia</strong></span>
+        </div>
+
+        <div class="note-field">
+          <label for="input-note-initial" class="sr-only">Nota rápida compartida opcional</label>
+          <span class="note-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </span>
+          <input
+            id="input-note-initial"
+            type="text"
+            class="note-input"
+            maxlength="140"
+            placeholder="Nota para la burbuja (ej. frente al quiosco, 2° subsuelo)"
+            autocomplete="off"
+          />
+        </div>
+
+        <button id="btn-park-here" type="button" class="btn-primary btn-park">
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+          </span>
+          <span id="btn-park-label">Estacionar aquí</span>
+        </button>
+
+        <button id="btn-pick-map" type="button" class="btn-text">
+          O elegí un punto tocando el mapa
+        </button>
+      </div>
+
+      <!-- Estado B: Vehículo estacionado -->
+      <div id="view-parked" class="sheet-view hidden">
+        <div class="parked-header">
+          <div class="parked-meta">
+            <div class="audit-line">
+              <span id="parked-vehicle-badge" class="vehicle-badge hidden">Auto Principal</span>
+              <span id="parked-by-text" class="parked-by">Estacionado por Usuario</span>
+              <span class="audit-sep" aria-hidden="true">•</span>
+              <span id="parked-relative" class="parked-relative time-normal">Recién</span>
+            </div>
+            <span id="parked-datetime" class="parked-datetime">--</span>
+          </div>
+
+          <button
+            id="btn-toggle-car-menu"
+            type="button"
+            class="icon-btn car-options-btn"
+            title="Opciones del vehículo (editar nota, mover o retirar)"
+            aria-label="Opciones del vehículo"
+            aria-expanded="false"
+            aria-controls="parked-actions-drawer"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="1" />
+              <circle cx="19" cy="12" r="1" />
+              <circle cx="5" cy="12" r="1" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Vista previa compacta de la nota -->
+        <button id="parked-note-preview" type="button" class="note-preview hidden" title="Tocá para editar la nota">
+          <span class="note-preview-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </span>
+          <span id="parked-note-preview-text" class="note-preview-text"></span>
+        </button>
+
+        <!-- Menú desplegable bajo demanda -->
+        <div id="parked-actions-drawer" class="parked-actions-drawer hidden">
+          <form id="form-note-saved" class="note-field note-field-saved">
+            <label for="input-note-saved" class="sr-only">Nota compartida del estacionamiento</label>
+            <span class="note-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </span>
+            <input
+              id="input-note-saved"
+              type="text"
+              class="note-input"
+              maxlength="140"
+              placeholder="Agregar o editar nota compartida..."
+              autocomplete="off"
+            />
+            <button id="btn-save-note" type="submit" class="note-save-btn">Guardar</button>
+          </form>
+
+          <div class="secondary-actions">
+            <button id="btn-relocate" type="button" class="btn-secondary">
+              Mover auto
+            </button>
+            <button id="btn-clear" type="button" class="btn-secondary btn-danger">
+              Ya retiré el auto
+            </button>
+          </div>
+        </div>
+
+        <a
+          id="btn-google-maps"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn-primary btn-walk"
+        >
+          <span class="btn-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 11 22 2 13 21 11 13 3 11" />
+            </svg>
+          </span>
+          <span id="btn-walk-label">Caminar al auto (Google Maps)</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- Overlay de Onboarding: Alias Anónimo -> Crear o Unirse a Burbuja -->
+    <div id="onboarding-overlay" class="onboarding-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+      <div class="onboarding-card">
+        <div class="onboarding-brand">
+          <span class="onboarding-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 17H3a1 1 0 0 1-1-1v-4l2.4-5.2A2 2 0 0 1 6.2 5.5h11.6a2 2 0 0 1 1.8 1.3L22 12v4a1 1 0 0 1-1 1h-2" />
+              <circle cx="7" cy="17" r="2" />
+              <circle cx="17" cy="17" r="2" />
+              <path d="M9 17h6" />
+            </svg>
+          </span>
+          <div>
+            <h1 id="onboarding-title" class="onboarding-title">¿Dónde estacioné?</h1>
+            <p class="onboarding-subtitle">Sin registro, sin email ni contraseña.</p>
+          </div>
+        </div>
+
+        <div id="onboarding-invite-banner" class="onboarding-invite-banner hidden">
+          Te invitaron a una burbuja con el código <strong id="onboarding-invite-code-preview">------</strong>.
+        </div>
+
+        <!-- Paso 1: Alias -->
+        <form id="form-onboarding-alias" class="onboarding-step">
+          <div class="field-group">
+            <label for="input-onboarding-alias" class="field-label">¿Cómo querés que te vean en la burbuja?</label>
+            <input
+              id="input-onboarding-alias"
+              type="text"
+              class="field-input"
+              maxlength="20"
+              placeholder="Nombre de usuario"
+              autocomplete="off"
+              required
+            />
+            <span class="field-hint">Se genera una sesión anónima en tu dispositivo.</span>
+          </div>
+          <button type="submit" class="btn-primary btn-park">Continuar</button>
+        </form>
+
+        <!-- Paso 2: Crear o Unirse a Burbuja -->
+        <div id="onboarding-step-bubble" class="onboarding-step hidden">
+          <div class="onboarding-user-row">
+            <span>Hola, <strong id="onboarding-alias-display">Usuario</strong></span>
+            <button id="btn-change-onboarding-alias" type="button" class="link-btn">Cambiar alias</button>
+          </div>
+
+          <div class="segmented-tabs" role="tablist">
+            <button id="tab-create-bubble" type="button" class="segmented-tab active" role="tab" aria-selected="true">
+              Crear burbuja
+            </button>
+            <button id="tab-join-bubble" type="button" class="segmented-tab" role="tab" aria-selected="false">
+              Unirme con código
+            </button>
+          </div>
+
+          <!-- Formulario Crear Burbuja -->
+          <form id="form-onboarding-create" class="onboarding-subform">
+            <div class="field-group">
+              <label for="input-onboard-bubble-name" class="field-label">Nombre de la burbuja</label>
+              <input
+                id="input-onboard-bubble-name"
+                type="text"
+                class="field-input"
+                maxlength="26"
+                placeholder="Ej. Familia, Amigos, Trabajo..."
+                autocomplete="off"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="input-onboard-vehicle-name" class="field-label">Primer vehículo <span class="optional-tag">(opcional)</span></label>
+              <input
+                id="input-onboard-vehicle-name"
+                type="text"
+                class="field-input"
+                maxlength="24"
+                placeholder="Auto Principal"
+                autocomplete="off"
+              />
+            </div>
+
+            <button type="submit" class="btn-primary btn-park">Crear burbuja</button>
+          </form>
+
+          <!-- Formulario Unirse a Burbuja -->
+          <form id="form-onboarding-join" class="onboarding-subform hidden">
+            <div class="field-group">
+              <label for="input-onboard-join-code" class="field-label">Código de invitación (6 caracteres)</label>
+              <input
+                id="input-onboard-join-code"
+                type="text"
+                class="field-input field-input-code"
+                maxlength="6"
+                placeholder="ABC123"
+                autocomplete="off"
+                required
+              />
+            </div>
+
+            <button type="submit" class="btn-primary btn-park">Unirme a la burbuja</button>
+          </form>
+        </div>
+
+        <p id="onboarding-error" class="form-error hidden" role="alert"></p>
+      </div>
+    </div>
+
+    <!-- Modal centrado: Menú de Burbujas (desde los tres puntitos) -->
+    <div id="bubble-menu-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div class="dialog-modal bubble-menu-modal" role="dialog" aria-modal="true" aria-labelledby="bubble-menu-title">
+        <div class="modal-header-row">
+          <h2 id="bubble-menu-title" class="dialog-title">Burbuja</h2>
+          <button id="btn-close-bubble-menu" type="button" class="modal-close-btn" aria-label="Cerrar menú">&times;</button>
+        </div>
+
+        <!-- Tarjeta de invitación de la burbuja activa -->
+        <div class="invite-card">
+          <div class="invite-card-top">
+            <span class="invite-label">Código de invitación</span>
+            <strong id="active-invite-code" class="invite-code">------</strong>
+          </div>
+          <div class="invite-actions">
+            <button id="btn-copy-invite" type="button" class="invite-action-btn">Copiar código</button>
+            <button id="btn-share-invite" type="button" class="invite-action-btn invite-action-primary">Compartir</button>
+          </div>
+        </div>
+
+        <div class="dropdown-divider"></div>
+
+        <div class="dropdown-header">Tus burbujas</div>
+        <div id="bubble-list" class="dropdown-list"></div>
+
+        <div class="dropdown-divider"></div>
+
+        <div class="bubble-menu-actions">
+          <button id="btn-open-add-vehicle" type="button" class="dropdown-new-btn">
+            <span aria-hidden="true">+</span> Agregar vehículo
+          </button>
+          <button id="btn-open-new-bubble" type="button" class="dropdown-new-btn">
+            <span aria-hidden="true">+</span> Nueva burbuja
+          </button>
+          <button id="btn-open-join-bubble" type="button" class="dropdown-new-btn dropdown-join-btn">
+            <span aria-hidden="true">↗</span> Unirse con código
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal centrado: Perfil y Gestión -->
+    <div id="profile-modal-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div class="dialog-modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+        <div class="modal-header-row">
+          <div class="profile-modal-user">
+            <span id="profile-modal-avatar" class="member-avatar member-avatar-lg" aria-hidden="true">US</span>
+            <div class="profile-modal-user-text">
+              <h2 id="profile-modal-title" class="dialog-title">Mi perfil</h2>
+              <span id="profile-modal-subtitle" class="profile-modal-subtitle">Sesión anónima</span>
+            </div>
+          </div>
+          <button id="btn-close-profile-modal" type="button" class="modal-close-btn" aria-label="Cerrar gestión">&times;</button>
+        </div>
+
+        <div class="profile-modal-body">
+          <!-- Sección: Cambiar tu nombre -->
+          <section class="manage-section">
+            <h3 class="manage-section-title">Tu nombre</h3>
+            <form id="form-edit-alias" class="inline-create-form inline-create-form-flush">
+              <label for="input-edit-alias" class="sr-only">Editar tu nombre</label>
+              <input
+                id="input-edit-alias"
+                type="text"
+                class="inline-create-input"
+                maxlength="20"
+                placeholder="Tu nombre o alias..."
+                autocomplete="off"
+                required
+              />
+              <button type="submit" class="inline-create-submit">Guardar</button>
+            </form>
+          </section>
+
+          <!-- Sección: Burbuja actual (salir de la burbuja) -->
+          <section class="manage-section">
+            <h3 class="manage-section-title">Burbuja actual</h3>
+            <div class="current-bubble-card">
+              <div class="current-bubble-info">
+                <strong id="manage-active-bubble-name" class="current-bubble-name">Familia</strong>
+                <span id="manage-active-bubble-meta" class="current-bubble-meta">Miembro</span>
+              </div>
+              <button id="btn-leave-active-bubble" type="button" class="btn-outline-danger">
+                Salir de la burbuja
+              </button>
+            </div>
+          </section>
+
+          <!-- Sección: Tus burbujas (gestionar las que creaste vos) -->
+          <section class="manage-section">
+            <div class="manage-section-header">
+              <h3 class="manage-section-title">Tus burbujas</h3>
+              <span class="manage-section-hint">Creadas por vos</span>
+            </div>
+            <div id="managed-bubbles-list" class="managed-bubbles-list"></div>
+          </section>
+
+          <!-- Sección: Configuración y sincronización -->
+          <section class="manage-section">
+            <h3 class="manage-section-title">Preferencias</h3>
+            <label class="toggle-row" for="toggle-auto-center">
+              <span class="toggle-row-text">
+                <strong>Centrar mapa al cambiar de auto</strong>
+                <span>Enfoca automáticamente el vehículo seleccionado</span>
+              </span>
+              <input id="toggle-auto-center" type="checkbox" class="toggle-checkbox" checked />
+            </label>
+
+            <div class="sync-status-card">
+              <div class="sync-status-row sync-status-row-flush">
+                <span id="sync-status-dot" class="sync-dot" aria-hidden="true"></span>
+                <span id="sync-status-text">Conectando a Supabase...</span>
+              </div>
+              <button id="btn-manual-sync" type="button" class="btn-mini">Sincronizar</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal centrado de confirmación genérica (salir, quitar miembro/vehículo, eliminar) -->
+    <div id="confirm-action-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div class="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-action-title" aria-describedby="confirm-action-desc">
+        <h2 id="confirm-action-title" class="confirm-title">Confirmar acción</h2>
+        <p id="confirm-action-desc" class="confirm-desc"></p>
+        <div class="confirm-actions">
+          <button id="btn-cancel-action" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirm-action" type="button" class="btn-confirm-danger">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Agregar vehículo -->
+    <div id="add-vehicle-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div class="dialog-modal" role="dialog" aria-modal="true" aria-labelledby="add-vehicle-title">
+        <h2 id="add-vehicle-title" class="dialog-title">Agregar vehículo</h2>
+        <p id="add-vehicle-desc" class="dialog-desc">Sumá otro auto o moto para seguir su ubicación en esta burbuja.</p>
+        <form id="form-add-vehicle" class="dialog-form">
+          <label for="input-new-vehicle-name" class="sr-only">Nombre del vehículo</label>
+          <input
+            id="input-new-vehicle-name"
+            type="text"
+            class="field-input"
+            maxlength="24"
+            placeholder="Ej. Segundo Auto, Moto, Camioneta..."
+            autocomplete="off"
+            required
+          />
+          <div class="confirm-actions">
+            <button id="btn-cancel-add-vehicle" type="button" class="btn-secondary">Cancelar</button>
+            <button type="submit" class="btn-dialog-primary">Agregar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Nueva burbuja o Unirse con código (desde el menú) -->
+    <div id="bubble-action-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div class="dialog-modal" role="dialog" aria-modal="true" aria-labelledby="bubble-action-title">
+        <h2 id="bubble-action-title" class="dialog-title">Nueva burbuja</h2>
+
+        <form id="form-modal-create-bubble" class="dialog-form">
+          <div class="field-group">
+            <label for="input-modal-bubble-name" class="field-label">Nombre de la burbuja</label>
+            <input
+              id="input-modal-bubble-name"
+              type="text"
+              class="field-input"
+              maxlength="26"
+              placeholder="Ej. Vacaciones, Amigos..."
+              autocomplete="off"
+              required
+            />
+          </div>
+          <div class="field-group">
+            <label for="input-modal-vehicle-name" class="field-label">Primer vehículo <span class="optional-tag">(opcional)</span></label>
+            <input
+              id="input-modal-vehicle-name"
+              type="text"
+              class="field-input"
+              maxlength="24"
+              placeholder="Auto Principal"
+              autocomplete="off"
+            />
+          </div>
+          <p id="modal-create-error" class="form-error hidden" role="alert"></p>
+          <div class="confirm-actions">
+            <button type="button" class="btn-secondary btn-close-bubble-modal">Cancelar</button>
+            <button type="submit" class="btn-dialog-primary">Crear</button>
+          </div>
+        </form>
+
+        <form id="form-modal-join-bubble" class="dialog-form hidden">
+          <div class="field-group">
+            <label for="input-modal-join-code" class="field-label">Código de invitación (6 caracteres)</label>
+            <input
+              id="input-modal-join-code"
+              type="text"
+              class="field-input field-input-code"
+              maxlength="6"
+              placeholder="ABC123"
+              autocomplete="off"
+              required
+            />
+          </div>
+          <p id="modal-join-error" class="form-error hidden" role="alert"></p>
+          <div class="confirm-actions">
+            <button type="button" class="btn-secondary btn-close-bubble-modal">Cancelar</button>
+            <button type="submit" class="btn-dialog-primary">Unirme</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal centrado de confirmación para retirar el vehículo -->
+    <div id="confirm-clear-backdrop" class="modal-backdrop modal-backdrop-center hidden" aria-hidden="true">
+      <div
+        id="confirm-clear-modal"
+        class="confirm-modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-clear-title"
+        aria-describedby="confirm-clear-desc"
+      >
+        <div class="confirm-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17H3a1 1 0 0 1-1-1v-4l2.4-5.2A2 2 0 0 1 6.2 5.5h11.6a2 2 0 0 1 1.8 1.3L22 12v4a1 1 0 0 1-1 1h-2" />
+            <circle cx="7" cy="17" r="2" />
+            <circle cx="17" cy="17" r="2" />
+            <path d="M9 17h6" />
+          </svg>
+        </div>
+        <h2 id="confirm-clear-title" class="confirm-title">¿Querés retirar el auto?</h2>
+        <p id="confirm-clear-desc" class="confirm-desc">
+          Se borrará la ubicación actual para toda la burbuja.
+        </p>
+        <div class="confirm-actions">
+          <button id="btn-cancel-clear" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirm-clear" type="button" class="btn-confirm-danger">Confirmar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Notificación flotante (Toast) -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <!-- Leaflet JS -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <!-- MapLibre GL JS y plugin para Leaflet -->
+  <script
+    src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
+    crossorigin=""
+  ></script>
+  <script
+    src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"
+    crossorigin=""
+  ></script>
+
+  <!-- Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Configuración y módulos de la app -->
+  <script src="config.js"></script>
+  <script src="storage.js"></script>
+  <script src="api.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
